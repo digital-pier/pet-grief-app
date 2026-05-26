@@ -13,7 +13,7 @@ interface Props {
 const TIER_LABEL: Record<string, string> = {
   free: "Essential Access",
   companion: "Companion",
-  support_plus: "Support+",
+  support_plus: "SupportPlus",
 };
 
 function tierLabel(tier: string): string {

@@ -314,7 +314,7 @@ export default async function PricingPage({
             badge="★ Most Popular"
           />
           <PricingCard
-            name="Support+"
+            name="SupportPlus"
             price="$21.99"
             cadence="/month"
             tagline="A complete healing and remembrance experience."
@@ -333,7 +333,7 @@ export default async function PricingPage({
             bestFor="Users wanting long-term healing tools, deeper reflection, and lasting remembrance experiences."
             cta={
               <SubscribeButton tier="support_plus" isAuthed={isAuthed} className={ctaClasses(false)}>
-                Choose Support+
+                Choose SupportPlus
               </SubscribeButton>
             }
           />

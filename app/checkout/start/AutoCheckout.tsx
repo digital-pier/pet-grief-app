@@ -6,7 +6,7 @@ type PaidTier = "companion" | "support_plus";
 
 const TIER_LABEL: Record<PaidTier, string> = {
   companion: "Companion",
-  support_plus: "Support+",
+  support_plus: "SupportPlus",
 };
 
 export default function AutoCheckout({ tier }: { tier: PaidTier }) {
