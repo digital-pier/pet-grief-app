@@ -20,8 +20,9 @@ import { cookies } from "next/headers";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { decrypt } from "@/lib/session";
-import { usersDb, conversationsDb } from "@/lib/db";
+import { conversationsDb, type Message } from "@/lib/db";
 import { getRelevantChunks } from "@/lib/rag";
+import { rateLimit } from "@/lib/rate-limit";
 import type { MessageParam } from "@anthropic-ai/sdk/resources/messages/messages";
 
 const STATIC_SYSTEM_PROMPT = readFileSync(
@@ -213,182 +214,242 @@ function checkOutput(text: string): string[] {
   return hits;
 }
 
+// =============================================================================
+// Request hardening
+// =============================================================================
+// The client sends ONLY the new user message. Conversation history is loaded
+// from the database, so a client can't inject fake assistant turns or inflate
+// the context it pays nothing for.
+const MAX_MESSAGE_CHARS = 4000;
+// Only the most recent turns are sent to the model; the full history is still
+// stored. Keeps per-request cost bounded as a conversation grows.
+const MAX_CONTEXT_MESSAGES = 40;
+// Burst protection per user, independent of the monthly cap.
+const RATE_LIMIT_COUNT = 10;
+const RATE_LIMIT_WINDOW_MS = 60 * 1000;
+
+function freeMonthlyMessageLimit(): number {
+  const raw = parseInt(process.env.FREE_MONTHLY_MESSAGE_LIMIT ?? "", 10);
+  return Number.isFinite(raw) && raw >= 0 ? raw : 60;
+}
+
+function jsonError(error: string, status: number): Response {
+  return new Response(JSON.stringify({ error }), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+// Stored history predates server-side validation; drop anything malformed.
+function sanitizeHistory(history: unknown): Message[] {
+  if (!Array.isArray(history)) return [];
+  return history.filter(
+    (m): m is Message =>
+      !!m &&
+      typeof m === "object" &&
+      (m.role === "user" || m.role === "assistant") &&
+      typeof m.content === "string" &&
+      m.content.length > 0,
+  );
+}
+
+// Last N messages, starting on a user turn as the API requires.
+function contextWindow(messages: Message[]): Message[] {
+  let windowed = messages.slice(-MAX_CONTEXT_MESSAGES);
+  const firstUser = windowed.findIndex((m) => m.role === "user");
+  windowed = firstUser === -1 ? [] : windowed.slice(firstUser);
+  return windowed;
+}
+
 export async function POST(request: Request) {
   const { default: Anthropic } = await import("@anthropic-ai/sdk");
   const { prisma } = await import("@/lib/prisma");
-  const client = new Anthropic();
 
   const cookieStore = await cookies();
   const sessionCookie = cookieStore.get("session")?.value;
   const session = await decrypt(sessionCookie);
+  if (!session) return jsonError("Unauthorized", 401);
 
-  if (!session) {
-    return new Response(JSON.stringify({ error: "Unauthorized" }), {
-      status: 401,
-      headers: { "Content-Type": "application/json" },
-    });
+  const user = await prisma.user.findFirst({
+    where: { id: session.userId, deletedAt: null },
+    select: { id: true, name: true, emailVerified: true, planTier: true, isAdmin: true },
+  });
+  if (!user) return jsonError("User not found", 401);
+  if (!user.emailVerified) return jsonError("Email not verified", 403);
+
+  if (!rateLimit(`chat:${user.id}`, RATE_LIMIT_COUNT, RATE_LIMIT_WINDOW_MS)) {
+    return jsonError("rate_limited", 429);
   }
 
-  const user = await usersDb.findById(session.userId);
-  if (!user) {
-    return new Response(JSON.stringify({ error: "User not found" }), {
-      status: 401,
-      headers: { "Content-Type": "application/json" },
-    });
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonError("Invalid JSON", 400);
   }
-
-  if (!user.emailVerified) {
-    return new Response(JSON.stringify({ error: "Email not verified" }), {
-      status: 403,
-      headers: { "Content-Type": "application/json" },
-    });
+  const rawMessage = (body as { message?: unknown } | null)?.message;
+  if (typeof rawMessage !== "string" || !rawMessage.trim()) {
+    return jsonError("Message is required", 400);
   }
+  if (rawMessage.length > MAX_MESSAGE_CHARS) {
+    return jsonError("message_too_long", 413);
+  }
+  const userMessage: Message = { role: "user", content: rawMessage.trim() };
 
-  const { messages } = await request.json();
+  // Free-tier monthly cap. The conditional increment is atomic, so parallel
+  // requests can't slip past the limit. Counter is reset by the monthly cron.
+  const metered = user.planTier === "free" && !user.isAdmin;
+  if (metered) {
+    const { count } = await prisma.user.updateMany({
+      where: { id: user.id, monthlyChatsUsed: { lt: freeMonthlyMessageLimit() } },
+      data: { monthlyChatsUsed: { increment: 1 } },
+    });
+    if (count === 0) return jsonError("chat_limit_reached", 403);
+  }
+  const refundUsage = async () => {
+    if (!metered) return;
+    try {
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { monthlyChatsUsed: { decrement: 1 } },
+      });
+    } catch (e) {
+      console.error("[CHAT USAGE REFUND ERROR]", e);
+    }
+  };
 
   // ===========================================================================
   // FIX 1 + FIX 5: Crisis detection — re-flag on every signal, log message
   // ===========================================================================
-  const lastUserMessage = [...messages]
-    .reverse()
-    .find((m: { role: string }) => m.role === "user");
+  const lower = userMessage.content.toLowerCase().replace(/[‘’]/g, "'");
+  const matchedSignal = CRISIS_SIGNALS.find((s) => lower.includes(s));
 
-  if (lastUserMessage) {
-    const lower = lastUserMessage.content
-      .toLowerCase()
-      .replace(/[\u2018\u2019]/g, "'");
+  if (matchedSignal) {
+    console.log(`[CRISIS SIGNAL DETECTED] userId: ${user.id} signal: "${matchedSignal}"`);
 
-    const matchedSignal = CRISIS_SIGNALS.find((s) => lower.includes(s));
-
-    if (matchedSignal) {
-      console.log(
-        `[CRISIS SIGNAL DETECTED] userId: ${session.userId} signal: "${matchedSignal}"`
-      );
-
-      // FIX 1: removed `crisisSignal: false` filter — every crisis episode
-      //        now updates `crisisSignalAt`, so admin tools can sort users
-      //        by recent risk rather than first-ever risk.
-      // FIX 5: store an excerpt of the triggering message for clinical review.
-      //        Truncated to 500 chars to keep the column reasonable; full
-      //        message remains in the conversation log.
-      const excerpt =
-        typeof lastUserMessage.content === "string"
-          ? lastUserMessage.content.slice(0, 500)
-          : "[non-text content]";
-
-      try {
-        await prisma.user.update({
-          where: { id: session.userId },
-          data: {
-            crisisSignal: true,
-            crisisSignalAt: new Date(),
-            // NOTE: Requires schema additions — see migration below.
-            crisisSignalExcerpt: excerpt,
-            crisisSignalKeyword: matchedSignal,
-          },
-        });
-      } catch (e) {
-        // Don't block the chat response if logging fails
-        console.error("[CRISIS LOG ERROR]", e);
-      }
+    // FIX 1: every crisis episode updates `crisisSignalAt`, so admin tools can
+    //        sort users by recent risk rather than first-ever risk.
+    // FIX 5: store an excerpt of the triggering message for clinical review.
+    try {
+      await prisma.user.update({
+        where: { id: user.id },
+        data: {
+          crisisSignal: true,
+          crisisSignalAt: new Date(),
+          crisisSignalExcerpt: userMessage.content.slice(0, 500),
+          crisisSignalKeyword: matchedSignal,
+        },
+      });
+    } catch (e) {
+      // Don't block the chat response if logging fails
+      console.error("[CRISIS LOG ERROR]", e);
     }
   }
 
-  
-      const firstUserMessage = messages.slice(0, 1);
-  const relevantChunks = getRelevantChunks(firstUserMessage);
+  const history = sanitizeHistory(await conversationsDb.getMessages(user.id));
+  const allMessages = [...history, userMessage];
+
+  // RAG keys off the conversation's opening message so the cached prefix stays
+  // stable for the whole conversation.
+  const relevantChunks = getRelevantChunks(allMessages.slice(0, 1));
+  const client = new Anthropic();
   const encoder = new TextEncoder();
 
   const stream = new ReadableStream({
     async start(controller) {
-      const anthropicStream = await client.messages.stream({
-        model: "claude-sonnet-4-6",
-        max_tokens: 1024,
-        system: buildSystemBlocks(user.name, relevantChunks),
-        messages: withMessageCaching(messages),
-      });
-
-      let fullText = "";
-
-      for await (const event of anthropicStream) {
-        if (
-          event.type === "content_block_delta" &&
-          event.delta.type === "text_delta"
-        ) {
-          fullText += event.delta.text;
-          controller.enqueue(
-            encoder.encode(
-              `data: ${JSON.stringify({ text: event.delta.text })}\n\n`
-            )
-          );
-        }
-      }
-
-      const finalMsg = await anthropicStream.finalMessage();
-      const usage = finalMsg.usage;
-      const cacheStats = {
-        input_tokens: usage.input_tokens,
-        output_tokens: usage.output_tokens,
-        cache_creation_input_tokens: usage.cache_creation_input_tokens ?? 0,
-        cache_read_input_tokens: usage.cache_read_input_tokens ?? 0,
-      };
-      console.log("[CACHE STATS]", JSON.stringify(cacheStats));
-
-      // =======================================================================
-      // FIX 4: Output validation — log if model output contains red flags
-      // =======================================================================
-      // This runs AFTER the stream completes so user experience is unaffected.
-      // If you want to actually block delivery, you'd need to buffer the full
-      // response before streaming — that adds latency. For now we log + alert.
-      const outputFlags = checkOutput(fullText);
-      if (outputFlags.length > 0) {
-        console.error(
-          `[OUTPUT RED FLAG] userId: ${session.userId} flags: ${outputFlags.join(",")}`
-        );
+      // If the client disconnects, enqueue throws. Keep generating anyway so
+      // the full reply is still saved and shows up when they return.
+      const send = (data: string) => {
         try {
-          await prisma.outputFlag.create({
+          controller.enqueue(encoder.encode(data));
+        } catch {
+          // client gone
+        }
+      };
+      let fullText = "";
+      try {
+        const anthropicStream = client.messages.stream({
+          model: "claude-sonnet-4-6",
+          max_tokens: 1024,
+          system: buildSystemBlocks(user.name, relevantChunks),
+          messages: withMessageCaching(contextWindow(allMessages)),
+        });
+
+        for await (const event of anthropicStream) {
+          if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
+            fullText += event.delta.text;
+            send(`data: ${JSON.stringify({ text: event.delta.text })}\n\n`);
+          }
+        }
+
+        const finalMsg = await anthropicStream.finalMessage();
+        const usage = finalMsg.usage;
+        const cacheStats = {
+          input_tokens: usage.input_tokens,
+          output_tokens: usage.output_tokens,
+          cache_creation_input_tokens: usage.cache_creation_input_tokens ?? 0,
+          cache_read_input_tokens: usage.cache_read_input_tokens ?? 0,
+        };
+        console.log("[CACHE STATS]", JSON.stringify(cacheStats));
+
+        // =====================================================================
+        // FIX 4: Output validation — log if model output contains red flags
+        // =====================================================================
+        // Runs AFTER the stream completes so user experience is unaffected.
+        const outputFlags = checkOutput(fullText);
+        if (outputFlags.length > 0) {
+          console.error(`[OUTPUT RED FLAG] userId: ${user.id} flags: ${outputFlags.join(",")}`);
+          try {
+            await prisma.outputFlag.create({
+              data: {
+                userId: user.id,
+                requestId: finalMsg.id,
+                flags: outputFlags.join(","),
+                outputExcerpt: fullText.slice(0, 1000),
+              },
+            });
+          } catch (e) {
+            console.error("[OUTPUT FLAG LOG ERROR]", e);
+          }
+        }
+
+        try {
+          await prisma.chatLog.create({
             data: {
-              userId: session.userId,
               requestId: finalMsg.id,
-              flags: outputFlags.join(","),
-              outputExcerpt: fullText.slice(0, 1000),
+              userId: user.id,
+              model: finalMsg.model,
+              inputTokens: usage.input_tokens,
+              outputTokens: usage.output_tokens,
+              cacheCreationTokens: usage.cache_creation_input_tokens ?? 0,
+              cacheReadTokens: usage.cache_read_input_tokens ?? 0,
+              serviceTier: (finalMsg as { service_tier?: string }).service_tier ?? "standard",
             },
           });
         } catch (e) {
-          console.error("[OUTPUT FLAG LOG ERROR]", e);
+          console.error("[CHAT LOG ERROR]", e);
+        }
+
+        send(`data: ${JSON.stringify({ cache_stats: cacheStats })}\n\n`);
+
+        await conversationsDb.saveMessages(user.id, [
+          ...allMessages,
+          { role: "assistant", content: fullText },
+        ]);
+
+        send("data: [DONE]\n\n");
+      } catch (e) {
+        console.error("[CHAT STREAM ERROR]", e);
+        // Nothing was saved, so don't charge the user for a failed reply.
+        await refundUsage();
+        send(`data: ${JSON.stringify({ error: "stream_failed" })}\n\n`);
+      } finally {
+        try {
+          controller.close();
+        } catch {
+          // already closed by client disconnect
         }
       }
-
-      try {
-        await prisma.chatLog.create({
-          data: {
-            requestId: finalMsg.id,
-            userId: session.userId,
-            model: finalMsg.model,
-            inputTokens: usage.input_tokens,
-            outputTokens: usage.output_tokens,
-            cacheCreationTokens: usage.cache_creation_input_tokens ?? 0,
-            cacheReadTokens: usage.cache_read_input_tokens ?? 0,
-            serviceTier:
-              (finalMsg as { service_tier?: string }).service_tier ?? "standard",
-          },
-        });
-      } catch (e) {
-        console.error("[CHAT LOG ERROR]", e);
-      }
-
-      controller.enqueue(
-        encoder.encode(`data: ${JSON.stringify({ cache_stats: cacheStats })}\n\n`)
-      );
-
-      const updatedMessages = [
-        ...messages,
-        { role: "assistant", content: fullText },
-      ];
-      await conversationsDb.saveMessages(session.userId, updatedMessages);
-
-      controller.enqueue(encoder.encode("data: [DONE]\n\n"));
-      controller.close();
     },
   });
 

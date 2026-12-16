@@ -43,7 +43,7 @@ Email verification and password reset tokens are stored on the `User` row with e
 
 ### Chat
 
-`POST /api/chat` — verifies session, enforces free-tier limit (5 chats/month via `monthlyChatsUsed` on the User row), streams Claude responses as SSE, then saves the full conversation to the `Conversation` table (messages stored as a single JSON string column).
+`POST /api/chat` — body is `{ message }` (only the new user message). Verifies session, rate-limits per user, enforces the free-tier monthly message cap (`FREE_MONTHLY_MESSAGE_LIMIT`, default 60, counted atomically in `monthlyChatsUsed`; admins and paid tiers exempt). History is loaded server-side and only the last 40 messages go to the model. Streams Claude responses as SSE, then saves the full conversation to the `Conversation` table (messages stored as a single JSON string column).
 
 The system prompt tunes Claude as a pet-loss grief counselor.
 
