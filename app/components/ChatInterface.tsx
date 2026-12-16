@@ -29,6 +29,25 @@ interface Props {
   isAdmin: boolean;
 }
 
+class ChatRequestError extends Error {
+  constructor(public code: string) {
+    super(code);
+  }
+}
+
+function chatErrorMessage(code: string): string {
+  switch (code) {
+    case "chat_limit_reached":
+      return "You've used all of your free messages for this month. Your allowance resets at the start of next month — or you can add more time from the pricing page whenever you're ready.";
+    case "rate_limited":
+      return "Let's slow down for just a moment — please wait a minute before sending your next message. I'm still here.";
+    case "message_too_long":
+      return "That message is a little too long for me to take in at once. Could you share it in a few smaller parts?";
+    default:
+      return "I'm so sorry, something went wrong. Please try again — I'm here for you.";
+  }
+}
+
 export default function ChatInterface({ initialMessages, userName, userCrisisSignal, isAdmin }: Props) {
   const [messages, setMessages] = useState<Message[]>(initialMessages);
   const [input, setInput] = useState("");
@@ -69,16 +88,20 @@ export default function ChatInterface({ initialMessages, userName, userCrisisSig
       const response = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: updatedMessages }),
+        body: JSON.stringify({ message: userMessage.content }),
       });
 
-      if (!response.ok) throw new Error("Request failed");
+      if (!response.ok) {
+        const data = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new ChatRequestError(data.error ?? "request_failed");
+      }
 
       const reader = response.body?.getReader();
       if (!reader) throw new Error("No response body");
 
       const decoder = new TextDecoder();
       let fullText = "";
+      let streamError: string | null = null;
 
       while (true) {
         const { done, value } = await reader.read();
@@ -102,6 +125,10 @@ export default function ChatInterface({ initialMessages, userName, userCrisisSig
                 );
                 continue;
               }
+              if (parsed.error) {
+                streamError = parsed.error;
+                continue;
+              }
               fullText += parsed.text;
               setStreamingText(fullText);
             } catch {
@@ -111,6 +138,8 @@ export default function ChatInterface({ initialMessages, userName, userCrisisSig
         }
       }
 
+      if (streamError) throw new ChatRequestError(streamError);
+
       setMessages((prev) => [
         ...prev,
         { role: "assistant", content: fullText },
@@ -118,13 +147,10 @@ export default function ChatInterface({ initialMessages, userName, userCrisisSig
       setStreamingText("");
     } catch (error) {
       console.error(error);
+      const code = error instanceof ChatRequestError ? error.code : "request_failed";
       setMessages((prev) => [
         ...prev,
-        {
-          role: "assistant",
-          content:
-            "I'm so sorry, something went wrong. Please try again — I'm here for you.",
-        },
+        { role: "assistant", content: chatErrorMessage(code) },
       ]);
       setStreamingText("");
     } finally {
@@ -332,6 +358,7 @@ export default function ChatInterface({ initialMessages, userName, userCrisisSig
             <textarea
               ref={textareaRef}
               value={input}
+              maxLength={4000}
               onChange={handleInput}
               onKeyDown={handleKeyDown}
               placeholder="Share what's in your heart… (Enter to send, Shift+Enter for new line)"
