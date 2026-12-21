@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSession } from "@/lib/session";
 import { getAdminVerification } from "@/lib/admin-session";
+import { recordAdminAction } from "@/lib/admin-audit";
 
 export async function DELETE(
   request: NextRequest,
@@ -37,6 +38,14 @@ export async function DELETE(
   await prisma.user.update({
     where: { id: targetId },
     data: { deletedAt: new Date() },
+  });
+
+  await recordAdminAction({
+    adminUserId: currentUser.id,
+    action: "DELETE_USER",
+    targetType: "user",
+    targetId: target.id,
+    details: target.email,
   });
 
   return NextResponse.json({ ok: true });

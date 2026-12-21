@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createSession, getSession } from "@/lib/session";
+import { recordUserLogin } from "@/lib/activity";
 import { isCreditPacksEnabled } from "@/lib/feature-flags";
 
 export async function GET(request: NextRequest) {
@@ -55,6 +56,13 @@ export async function GET(request: NextRequest) {
     return NextResponse.redirect(new URL("/login", request.url));
   }
 
+  const ip =
+    request.headers.get("x-vercel-forwarded-for")?.split(",")[0].trim() ??
+    request.headers.get("x-real-ip")?.trim() ??
+    request.headers.get("x-forwarded-for")?.split(",")[0].trim() ??
+    null;
+
+  await recordUserLogin(user.id, "email_verify", ip);
   await createSession(user.id, user.email, now);
 
   const paidTiers = new Set(["companion", "support_plus"]);

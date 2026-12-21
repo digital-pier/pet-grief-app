@@ -1,9 +1,10 @@
 "use client";
 
-import Link from "next/link";
 import { useState } from "react";
+import AdminHeader from "./AdminHeader";
+import { formatUsd } from "@/lib/ai-cost";
 
-interface LogRow {
+export interface LogRow {
   id: number;
   requestId: string;
   userId: number;
@@ -14,11 +15,21 @@ interface LogRow {
   cacheCreationTokens: number;
   cacheReadTokens: number;
   serviceTier: string;
+  estimatedCostUsd: number;
   createdAt: string;
+}
+
+export interface AdminLogsSummary {
+  messagesToday: number;
+  messagesMonth: number;
+  estimatedCostToday: number;
+  estimatedCostMonth: number;
+  cacheHitRatePct: number;
 }
 
 interface Props {
   logs: LogRow[];
+  summary: AdminLogsSummary;
 }
 
 function formatTime(iso: string) {
@@ -31,93 +42,85 @@ function formatTime(iso: string) {
     second: "2-digit",
     hour12: false,
     timeZoneName: "short",
-  }).format(new Date(iso)).replace(",", "");
+  })
+    .format(new Date(iso))
+    .replace(",", "");
 }
 
-function formatRefreshTime(iso: string) {
-  return new Intl.DateTimeFormat("en-US", {
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-    timeZoneName: "short",
-  }).format(new Date(iso));
-}
-
-export default function AdminLogs({ logs }: Props) {
+export default function AdminLogs({ logs, summary }: Props) {
   const [detail, setDetail] = useState<LogRow | null>(null);
-  const now = new Date().toISOString();
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-[#fdf6ee] to-[#fce8d5]">
-      <header className="bg-white/80 backdrop-blur-sm border-b border-amber-100 shadow-sm">
-        <div className="max-w-6xl mx-auto px-4 py-4 flex items-center gap-3">
-          <span className="text-4xl">🐾</span>
-          <div className="flex-1 flex items-center gap-6">
-            <h1 className="text-2xl font-bold text-amber-900 tracking-tight">Admin</h1>
-            <nav className="flex gap-4 text-sm">
-              <Link href="/admin" className="text-amber-600 hover:text-amber-900 transition-colors">
-                Users
-              </Link>
-              <span className="font-semibold text-amber-900 border-b-2 border-amber-400 pb-0.5">
-                Logs
-              </span>
-              <Link href="/admin/gifts" className="text-amber-600 hover:text-amber-900 transition-colors">
-                Gifts
-              </Link>
-            </nav>
-          </div>
-          <Link
-            href="/"
-            className="text-sm text-amber-600 hover:text-amber-900 border border-amber-200 hover:border-amber-400 rounded-lg px-3 py-1.5 transition-colors"
-          >
-            Back to chat
-          </Link>
-        </div>
-      </header>
+      <AdminHeader activeTab="logs" />
 
-      <main className="max-w-6xl mx-auto px-4 py-6">
-        <div className="flex items-start justify-between mb-4">
-          <h2 className="text-xl font-semibold text-amber-950">Logs</h2>
-          <p className="text-sm text-amber-700">Last refresh time: {formatRefreshTime(now)}</p>
-        </div>
+      <main className="max-w-6xl mx-auto px-4 py-6 space-y-6">
+        {/* Cost & Usage Summary */}
+        <section className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+          <div className="bg-white rounded-2xl border border-amber-100 shadow-sm p-4">
+            <div className="text-xs text-amber-700">Chats Today</div>
+            <div className="text-2xl font-bold text-amber-950 mt-1">{summary.messagesToday}</div>
+          </div>
+          <div className="bg-white rounded-2xl border border-amber-100 shadow-sm p-4">
+            <div className="text-xs text-amber-700">Chats This Month</div>
+            <div className="text-2xl font-bold text-amber-950 mt-1">{summary.messagesMonth}</div>
+          </div>
+          <div className="bg-white rounded-2xl border border-amber-100 shadow-sm p-4">
+            <div className="text-xs text-amber-700">Est. Spend Today</div>
+            <div className="text-2xl font-bold text-amber-900 mt-1">
+              {formatUsd(summary.estimatedCostToday)}
+            </div>
+          </div>
+          <div className="bg-white rounded-2xl border border-amber-100 shadow-sm p-4">
+            <div className="text-xs text-amber-700">Est. Spend (Month)</div>
+            <div className="text-2xl font-bold text-amber-950 mt-1">
+              {formatUsd(summary.estimatedCostMonth)}
+            </div>
+          </div>
+          <div className="bg-white rounded-2xl border border-amber-100 shadow-sm p-4 col-span-2 sm:col-span-1">
+            <div className="text-xs text-amber-700">Cache Hit Rate</div>
+            <div className="text-2xl font-bold text-green-700 mt-1">
+              {summary.cacheHitRatePct.toFixed(0)}%
+            </div>
+          </div>
+        </section>
 
         <div className="bg-white rounded-2xl shadow-sm border border-amber-100 overflow-hidden">
+          <div className="px-4 py-3 border-b border-amber-100 flex items-center justify-between">
+            <h2 className="text-base font-semibold text-amber-950">Recent AI Requests (last 200)</h2>
+            <span className="text-xs text-amber-600">Costs are estimated from token counts</span>
+          </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-amber-100">
+                <tr className="border-b border-amber-100 bg-amber-50">
                   <th className="text-left px-4 py-3 text-xs font-bold text-amber-900 tracking-wide uppercase whitespace-nowrap">
                     Time
                   </th>
                   <th className="text-left px-4 py-3 text-xs font-bold text-amber-900 tracking-wide uppercase">
-                    ID
+                    User
                   </th>
                   <th className="text-left px-4 py-3 text-xs font-bold text-amber-900 tracking-wide uppercase">
                     Model
                   </th>
-                  <th className="text-left px-4 py-3 text-xs font-bold text-amber-900 tracking-wide uppercase whitespace-nowrap">
-                    Input<br />Tokens
+                  <th className="text-right px-4 py-3 text-xs font-bold text-amber-900 tracking-wide uppercase whitespace-nowrap">
+                    Input
                   </th>
-                  <th className="text-left px-4 py-3 text-xs font-bold text-amber-900 tracking-wide uppercase whitespace-nowrap">
-                    Output<br />Tokens
+                  <th className="text-right px-4 py-3 text-xs font-bold text-amber-900 tracking-wide uppercase whitespace-nowrap">
+                    Output
                   </th>
-                  <th className="text-left px-4 py-3 text-xs font-bold text-amber-900 tracking-wide uppercase">
-                    Type
-                  </th>
-                  <th className="text-left px-4 py-3 text-xs font-bold text-amber-900 tracking-wide uppercase whitespace-nowrap">
-                    Service<br />Tier
+                  <th className="text-right px-4 py-3 text-xs font-bold text-amber-900 tracking-wide uppercase whitespace-nowrap">
+                    Est. Cost
                   </th>
                   <th className="text-left px-4 py-3 text-xs font-bold text-amber-900 tracking-wide uppercase">
-                    Request
+                    Info
                   </th>
                 </tr>
               </thead>
               <tbody>
                 {logs.length === 0 && (
                   <tr>
-                    <td colSpan={8} className="px-4 py-8 text-center text-amber-500">
+                    <td colSpan={7} className="px-4 py-8 text-center text-amber-500">
                       No logs yet.
                     </td>
                   </tr>
@@ -127,28 +130,32 @@ export default function AdminLogs({ logs }: Props) {
                     <td className="px-4 py-3 text-amber-800 whitespace-nowrap font-mono text-xs">
                       {formatTime(log.createdAt)}
                     </td>
-                    <td className="px-4 py-3 font-mono text-xs text-amber-900 whitespace-nowrap">
-                      {log.requestId}
-                    </td>
+                    <td className="px-4 py-3 text-xs text-amber-900">{log.userEmail}</td>
                     <td className="px-4 py-3 font-mono text-xs text-amber-900 whitespace-nowrap">
                       {log.model}
                     </td>
-                    <td className="px-4 py-3 text-amber-800">
-                      <span className="inline-flex items-center gap-1.5">
+                    <td className="px-4 py-3 text-right text-amber-800">
+                      <span className="inline-flex items-center gap-1">
                         {(log.cacheReadTokens > 0 || log.cacheCreationTokens > 0) && (
-                          <span title={`Cache read: ${log.cacheReadTokens} / Cache write: ${log.cacheCreationTokens}`}
-                            className="text-amber-400">⊘</span>
+                          <span
+                            title={`Cache read: ${log.cacheReadTokens} / Cache write: ${log.cacheCreationTokens}`}
+                            className="text-amber-500"
+                          >
+                            ⊘
+                          </span>
                         )}
                         {log.inputTokens}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-amber-800">{log.outputTokens}</td>
-                    <td className="px-4 py-3 text-amber-800">Streaming</td>
-                    <td className="px-4 py-3 text-amber-800 capitalize">{log.serviceTier}</td>
+                    <td className="px-4 py-3 text-right text-amber-800">{log.outputTokens}</td>
+                    <td className="px-4 py-3 text-right font-mono text-xs text-amber-900">
+                      {formatUsd(log.estimatedCostUsd)}
+                    </td>
                     <td className="px-4 py-3">
                       <button
+                        type="button"
                         onClick={() => setDetail(log)}
-                        className="w-6 h-6 rounded-full border border-amber-300 text-amber-500 hover:border-amber-500 hover:text-amber-700 flex items-center justify-center text-xs transition-colors"
+                        className="w-6 h-6 rounded-full border border-amber-300 text-amber-600 hover:border-amber-500 hover:text-amber-800 flex items-center justify-center text-xs transition-colors cursor-pointer"
                         title="View details"
                       >
                         ⓘ
@@ -173,7 +180,13 @@ export default function AdminLogs({ logs }: Props) {
           >
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-lg font-semibold text-amber-900">Request Detail</h3>
-              <button onClick={() => setDetail(null)} className="text-amber-400 hover:text-amber-700 text-xl">×</button>
+              <button
+                type="button"
+                onClick={() => setDetail(null)}
+                className="text-amber-400 hover:text-amber-700 text-xl cursor-pointer"
+              >
+                ×
+              </button>
             </div>
             <dl className="space-y-2 text-sm">
               {[
@@ -185,7 +198,7 @@ export default function AdminLogs({ logs }: Props) {
                 ["Output tokens", detail.outputTokens],
                 ["Cache read tokens", detail.cacheReadTokens],
                 ["Cache write tokens", detail.cacheCreationTokens],
-                ["Type", "Streaming"],
+                ["Est. cost", formatUsd(detail.estimatedCostUsd)],
                 ["Service tier", detail.serviceTier],
               ].map(([label, value]) => (
                 <div key={String(label)} className="flex gap-3">

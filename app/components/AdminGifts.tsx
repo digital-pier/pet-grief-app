@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import AdminHeader from "./AdminHeader";
 
 export interface GiftPackSummary {
   id: number;
@@ -58,31 +59,7 @@ export default function AdminGifts({ packs }: { packs: GiftPackSummary[] }) {
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-[#fdf6ee] to-[#fce8d5]">
-      <header className="bg-white/80 backdrop-blur-sm border-b border-amber-100 shadow-sm">
-        <div className="max-w-5xl mx-auto px-4 py-4 flex items-center gap-3">
-          <span className="text-4xl">🐾</span>
-          <div className="flex-1 flex items-center gap-6">
-            <h1 className="text-2xl font-bold text-amber-900 tracking-tight">Admin</h1>
-            <nav className="flex gap-4 text-sm">
-              <Link href="/admin" className="text-amber-600 hover:text-amber-900 transition-colors">
-                Users
-              </Link>
-              <Link href="/admin/logs" className="text-amber-600 hover:text-amber-900 transition-colors">
-                Logs
-              </Link>
-              <span className="font-semibold text-amber-900 border-b-2 border-amber-400 pb-0.5">
-                Gifts
-              </span>
-            </nav>
-          </div>
-          <Link
-            href="/"
-            className="text-sm text-amber-600 hover:text-amber-900 border border-amber-200 hover:border-amber-400 rounded-lg px-3 py-1.5 transition-colors"
-          >
-            Back to chat
-          </Link>
-        </div>
-      </header>
+      <AdminHeader activeTab="gifts" maxWidthClass="max-w-5xl" />
 
       <main className="max-w-5xl mx-auto px-4 py-6 space-y-6">
         {/* Create Clinic Pack */}

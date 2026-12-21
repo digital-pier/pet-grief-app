@@ -3,6 +3,7 @@ export const dynamic = "force-dynamic";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireAdminApi } from "@/lib/admin-auth-guard";
+import { recordAdminAction } from "@/lib/admin-audit";
 import { generateUniqueGiftCodes, sanitizeNote, sanitizeSingleLine } from "@/lib/gifts";
 
 export async function POST(request: NextRequest) {
@@ -63,6 +64,14 @@ export async function POST(request: NextRequest) {
       },
     },
     select: { id: true, clinicName: true, quantity: true, createdAt: true },
+  });
+
+  await recordAdminAction({
+    adminUserId: auth.userId,
+    action: "CREATE_CLINIC_PACK",
+    targetType: "gift_pack",
+    targetId: pack.id,
+    details: `${clinicName} (${quantity} codes)`,
   });
 
   return NextResponse.json({ ok: true, pack }, { status: 201 });

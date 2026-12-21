@@ -39,6 +39,10 @@ model User {
   isGifted           Boolean        @default(false) @map("is_gifted")
   giverDisplayName   String?        @map("giver_display_name")
 
+  // Activity tracking
+  lastLoginAt        DateTime?      @map("last_login_at")
+  lastActiveAt       DateTime?      @map("last_active_at")
+
   // Login lockout
   failedLoginAttempts Int       @default(0) @map("failed_login_attempts")
   lockedUntil         DateTime? @map("locked_until")
@@ -69,8 +73,41 @@ model User {
   chatLogs           ChatLog[]
   outputFlags        OutputFlag[]
   redeemedGiftCodes  GiftCode[]
+  loginEvents        LoginEvent[]
+  adminAuditLogs     AdminAuditLog[]
 
+  @@index([lastActiveAt])
   @@map("users")
+}
+
+model LoginEvent {
+  id        Int      @id @default(autoincrement())
+  userId    Int      @map("user_id")
+  method    String
+  ipAddress String?  @map("ip_address")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([createdAt])
+  @@map("login_events")
+}
+
+model AdminAuditLog {
+  id          Int      @id @default(autoincrement())
+  adminUserId Int      @map("admin_user_id")
+  action      String
+  targetType  String   @map("target_type")
+  targetId    String   @map("target_id")
+  details     String?
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  adminUser User @relation(fields: [adminUserId], references: [id], onDelete: Cascade)
+
+  @@index([createdAt])
+  @@index([adminUserId])
+  @@map("admin_audit_logs")
 }
 
 model GiftPack {

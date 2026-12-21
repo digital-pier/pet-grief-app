@@ -1,7 +1,9 @@
 "use server";
 
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { consumeMagicLinkToken } from "@/lib/magic-link";
+import { recordUserLogin } from "@/lib/activity";
 import { createSession } from "@/lib/session";
 
 export type MagicLinkConfirmState = { error?: string } | undefined;
@@ -23,6 +25,14 @@ export async function confirmMagicLink(
     return { error: "This sign-in link has already been used or is no longer valid." };
   }
 
+  const hdrs = await headers();
+  const ip =
+    hdrs.get("x-vercel-forwarded-for")?.split(",")[0].trim() ??
+    hdrs.get("x-real-ip")?.trim() ??
+    hdrs.get("x-forwarded-for")?.split(",")[0].trim() ??
+    null;
+
+  await recordUserLogin(result.user.id, "magic_link", ip);
   await createSession(result.user.id, result.user.email, result.user.emailVerified);
   redirect("/");
 }

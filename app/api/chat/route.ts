@@ -23,6 +23,7 @@ import { decrypt } from "@/lib/session";
 import { conversationsDb, type Message } from "@/lib/db";
 import { findCrisisSignal } from "@/lib/crisis";
 import { resolveChatAccessPolicy } from "@/lib/fair-use";
+import { touchUserActivity } from "@/lib/activity";
 import { getRelevantChunks } from "@/lib/rag";
 import { rateLimit } from "@/lib/rate-limit";
 import type { MessageParam } from "@anthropic-ai/sdk/resources/messages/messages";
@@ -208,10 +209,13 @@ export async function POST(request: Request) {
       planTier: true,
       isAdmin: true,
       isGifted: true,
+      lastActiveAt: true,
     },
   });
   if (!user) return jsonError("User not found", 401);
   if (!user.emailVerified) return jsonError("Email not verified", 403);
+
+  void touchUserActivity(user.id, user.lastActiveAt);
 
   if (!rateLimit(`chat:${user.id}`, RATE_LIMIT_COUNT, RATE_LIMIT_WINDOW_MS)) {
     return jsonError("rate_limited", 429);

@@ -8,6 +8,7 @@ import { usersDb } from "@/lib/db";
 import { sendAdminRegistrationNotification, sendEmailVerificationEmail } from "@/lib/email";
 import { createSession, deleteSession } from "@/lib/session";
 import { deleteAdminVerification } from "@/lib/admin-session";
+import { recordUserLogin } from "@/lib/activity";
 import { rateLimit } from "@/lib/rate-limit";
 
 export type AuthFormState =
@@ -147,6 +148,7 @@ export async function login(state: AuthFormState, formData: FormData): Promise<A
   }
 
   await usersDb.clearFailedLogin(user.id);
+  await recordUserLogin(user.id, "password", ip);
   await createSession(user.id, user.email, user.emailVerified);
   redirect("/");
 }

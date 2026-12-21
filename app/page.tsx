@@ -10,12 +10,15 @@ export default async function Home() {
 
   const { prisma } = await import("@/lib/prisma");
   const { conversationsDb } = await import("@/lib/db");
+  const { touchUserActivity } = await import("@/lib/activity");
 
   const user = await prisma.user.findFirst({
     where: { id: session.userId, deletedAt: null },
   });
   if (!user) redirect("/api/logout");
   if (!user.emailVerified) redirect("/auth/verify-pending");
+
+  void touchUserActivity(user.id, user.lastActiveAt);
 
   const history = await conversationsDb.getMessages(session.userId);
 
