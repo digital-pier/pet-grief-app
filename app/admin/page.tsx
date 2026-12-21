@@ -11,7 +11,9 @@ export default async function Admin() {
 
   const { prisma } = await import("@/lib/prisma");
 
-  const currentUser = await prisma.user.findUnique({ where: { id: session.userId } });
+  const currentUser = await prisma.user.findFirst({
+    where: { id: session.userId, deletedAt: null },
+  });
   if (!currentUser?.isAdmin) redirect("/");
 
   const verified = await getAdminVerification();

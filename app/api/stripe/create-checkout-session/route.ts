@@ -24,7 +24,9 @@ export async function POST(request: Request) {
     );
   }
 
-  const user = await prisma.user.findUnique({ where: { id: session.userId } });
+  const user = await prisma.user.findFirst({
+    where: { id: session.userId, deletedAt: null },
+  });
   if (!user) {
     return Response.json({ error: "User not found" }, { status: 401 });
   }

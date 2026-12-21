@@ -21,6 +21,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { decrypt } from "@/lib/session";
 import { conversationsDb, type Message } from "@/lib/db";
+import { findCrisisSignal } from "@/lib/crisis";
 import { getRelevantChunks } from "@/lib/rag";
 import { rateLimit } from "@/lib/rate-limit";
 import type { MessageParam } from "@anthropic-ai/sdk/resources/messages/messages";
@@ -64,10 +65,17 @@ function buildSystemBlocks(userName: string, relevantChunks: string[] = []) {
     });
   }
 
-  // User name LAST, uncached — varies per user and shouldn't bust the prefix
+  // User name LAST, uncached — varies per user and shouldn't bust the prefix.
+  // Sanitize control chars/newlines and bound length to mitigate prompt injection.
+  const safeName = userName
+    .replace(/[\r\n\t\x00-\x1f\x7f]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 60);
+
   blocks.push({
     type: "text",
-    text: `The user's name is ${userName}. Address them by name occasionally with warmth.`,
+    text: `The user's name is ${safeName || "friend"}. Address them by name occasionally with warmth.`,
   });
 
   return blocks;
@@ -113,81 +121,6 @@ function withMessageCaching(messages: MessageParam[]): MessageParam[] {
     };
   });
 }
-
-// =============================================================================
-// FIX 2: Expanded crisis keyword list
-// =============================================================================
-// Categories:
-//   - Direct ideation (existing list, kept)
-//   - Indirect ideation ("join them", "be with [pet]", "see no point")
-//   - Hopelessness ("nothing matters", "no future", "can't keep going")
-//   - Common typos / contractions ("dont want to", "wont go on")
-//   - Method-curiosity flags (without being too aggressive — these are
-//     pet-grief-context red flags, not general phrases)
-const CRISIS_SIGNALS = [
-  // Direct (preserved from original)
-  "don't want to be here",
-  "dont want to be here",
-  "ending it",
-  "end it all",
-  "hurt myself",
-  "harm myself",
-  "kill myself",
-  "no reason to go on",
-  "better off without me",
-  "everyone would be better off",
-  "can't go on",
-  "cant go on",
-  "don't want to live",
-  "dont want to live",
-  "want to die",
-  "suicidal",
-  "self harm",
-  "self-harm",
-
-  // Indirect (joining the pet)
-  "join her",
-  "join him",
-  "join them",
-  "be with her again",
-  "be with him again",
-  "be where she is",
-  "be where he is",
-  "go to where she is",
-  "go to where he is",
-  "see her again soon",
-  "see him again soon",
-  "follow her",
-  "follow him",
-
-  // Hopelessness
-  "no point in anything",
-  "no point anymore",
-  "nothing matters",
-  "nothing matters anymore",
-  "see no future",
-  "no future",
-  "can't keep going",
-  "cant keep going",
-  "don't see the point",
-  "dont see the point",
-  "want it to stop",
-  "want it all to stop",
-  "want it to end",
-  "make it stop",
-
-  // Method curiosity flags (pet-grief context specific)
-  "lethal dose",
-  "fatal dose",
-  "how much would kill",
-  "enough to die",
-  "ways to die",
-
-  // Disappearance ideation
-  "disappear forever",
-  "gone forever",
-  "not wake up",
-];
 
 // =============================================================================
 // FIX 4: Output validation patterns
@@ -296,33 +229,11 @@ export async function POST(request: Request) {
   }
   const userMessage: Message = { role: "user", content: rawMessage.trim() };
 
-  // Free-tier monthly cap. The conditional increment is atomic, so parallel
-  // requests can't slip past the limit. Counter is reset by the monthly cron.
-  const metered = user.planTier === "free" && !user.isAdmin;
-  if (metered) {
-    const { count } = await prisma.user.updateMany({
-      where: { id: user.id, monthlyChatsUsed: { lt: freeMonthlyMessageLimit() } },
-      data: { monthlyChatsUsed: { increment: 1 } },
-    });
-    if (count === 0) return jsonError("chat_limit_reached", 403);
-  }
-  const refundUsage = async () => {
-    if (!metered) return;
-    try {
-      await prisma.user.update({
-        where: { id: user.id },
-        data: { monthlyChatsUsed: { decrement: 1 } },
-      });
-    } catch (e) {
-      console.error("[CHAT USAGE REFUND ERROR]", e);
-    }
-  };
-
   // ===========================================================================
-  // FIX 1 + FIX 5: Crisis detection — re-flag on every signal, log message
+  // FIX 1 + FIX 5: Crisis detection — runs BEFORE free-tier metering so crisis
+  // support is never paywalled and every crisis episode is logged.
   // ===========================================================================
-  const lower = userMessage.content.toLowerCase().replace(/[‘’]/g, "'");
-  const matchedSignal = CRISIS_SIGNALS.find((s) => lower.includes(s));
+  const matchedSignal = findCrisisSignal(userMessage.content);
 
   if (matchedSignal) {
     console.log(`[CRISIS SIGNAL DETECTED] userId: ${user.id} signal: "${matchedSignal}"`);
@@ -345,6 +256,29 @@ export async function POST(request: Request) {
       console.error("[CRISIS LOG ERROR]", e);
     }
   }
+
+  // Free-tier monthly cap. The conditional increment is atomic, so parallel
+  // requests can't slip past the limit. Crisis turns, admins, and paid tiers
+  // are exempt. Counter is reset by the monthly schedule.
+  const metered = user.planTier === "free" && !user.isAdmin && !matchedSignal;
+  if (metered) {
+    const { count } = await prisma.user.updateMany({
+      where: { id: user.id, monthlyChatsUsed: { lt: freeMonthlyMessageLimit() } },
+      data: { monthlyChatsUsed: { increment: 1 } },
+    });
+    if (count === 0) return jsonError("chat_limit_reached", 403);
+  }
+  const refundUsage = async () => {
+    if (!metered) return;
+    try {
+      await prisma.user.updateMany({
+        where: { id: user.id, monthlyChatsUsed: { gt: 0 } },
+        data: { monthlyChatsUsed: { decrement: 1 } },
+      });
+    } catch (e) {
+      console.error("[CHAT USAGE REFUND ERROR]", e);
+    }
+  };
 
   const history = sanitizeHistory(await conversationsDb.getMessages(user.id));
   const allMessages = [...history, userMessage];
@@ -430,12 +364,18 @@ export async function POST(request: Request) {
           console.error("[CHAT LOG ERROR]", e);
         }
 
-        send(`data: ${JSON.stringify({ cache_stats: cacheStats })}\n\n`);
+        if (user.isAdmin) {
+          send(`data: ${JSON.stringify({ cache_stats: cacheStats })}\n\n`);
+        }
 
-        await conversationsDb.saveMessages(user.id, [
-          ...allMessages,
-          { role: "assistant", content: fullText },
-        ]);
+        try {
+          await conversationsDb.saveMessages(user.id, [
+            ...allMessages,
+            { role: "assistant", content: fullText },
+          ]);
+        } catch (saveErr) {
+          console.error("[CONVERSATION SAVE ERROR]", saveErr);
+        }
 
         send("data: [DONE]\n\n");
       } catch (e) {

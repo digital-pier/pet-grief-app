@@ -9,8 +9,8 @@ export async function GET() {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const user = await prisma.user.findUnique({
-    where: { id: session.userId },
+  const user = await prisma.user.findFirst({
+    where: { id: session.userId, deletedAt: null },
     select: { planTier: true, subscriptionStatus: true },
   });
   if (!user) {

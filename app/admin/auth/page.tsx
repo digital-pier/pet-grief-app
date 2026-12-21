@@ -7,7 +7,9 @@ export default async function AdminAuthPage() {
   if (!session) redirect("/login");
 
   const { prisma } = await import("@/lib/prisma");
-  const user = await prisma.user.findUnique({ where: { id: session.userId } });
+  const user = await prisma.user.findFirst({
+    where: { id: session.userId, deletedAt: null },
+  });
   if (!user?.isAdmin) redirect("/");
 
   return (

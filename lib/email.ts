@@ -3,6 +3,17 @@ import { Resend } from "resend";
 const resend = new Resend(process.env.RESEND_API_KEY);
 
 const FROM_EMAIL = process.env.FROM_EMAIL || "noreply@sharedleash.com";
+const ADMIN_NOTIFICATION_EMAIL =
+  process.env.ADMIN_NOTIFICATION_EMAIL || "ricklowe.tech@gmail.com";
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
 
 export async function sendPasswordResetEmail(email: string, token: string): Promise<void> {
   const appUrl = process.env.APP_URL || "http://localhost:3000";
@@ -32,8 +43,8 @@ export async function sendPasswordResetEmail(email: string, token: string): Prom
 
 export async function sendEmailVerificationEmail(email: string, name: string, token: string): Promise<void> {
   const appUrl = process.env.APP_URL || "http://localhost:3000";
-  const verifyLink = `${appUrl}/auth/verify?token=${token}`;
-  const firstName = name.split(" ")[0];
+  const verifyLink = `${appUrl}/auth/verify?token=${encodeURIComponent(token)}`;
+  const firstName = escapeHtml(name.split(" ")[0]);
 
   await resend.emails.send({
     from: FROM_EMAIL,
@@ -58,9 +69,12 @@ export async function sendEmailVerificationEmail(email: string, name: string, to
 }
 
 export async function sendAdminRegistrationNotification(email: string, name: string): Promise<void> {
+  const safeName = escapeHtml(name);
+  const safeEmail = escapeHtml(email);
+
   await resend.emails.send({
     from: FROM_EMAIL,
-    to: "ricklowe.tech@gmail.com",
+    to: ADMIN_NOTIFICATION_EMAIL,
     subject: "New Shared Leash registration",
     html: `
       <div style="font-family: sans-serif; max-width: 480px; margin: 0 auto; padding: 24px;">
@@ -69,8 +83,8 @@ export async function sendAdminRegistrationNotification(email: string, name: str
           A new user just signed up for Shared Leash.
         </p>
         <p style="color: #92400e; line-height: 1.6;">
-          <strong>Name:</strong> ${name}<br />
-          <strong>Email:</strong> ${email}
+          <strong>Name:</strong> ${safeName}<br />
+          <strong>Email:</strong> ${safeEmail}
         </p>
       </div>
     `,
@@ -79,7 +93,7 @@ export async function sendAdminRegistrationNotification(email: string, name: str
 
 export async function sendWelcomeEmail(email: string, name: string): Promise<void> {
   const appUrl = process.env.APP_URL || "http://localhost:3000";
-  const firstName = name.split(" ")[0];
+  const firstName = escapeHtml(name.split(" ")[0]);
 
   await resend.emails.send({
     from: FROM_EMAIL,

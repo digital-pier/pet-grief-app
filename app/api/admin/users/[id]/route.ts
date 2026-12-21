@@ -1,15 +1,28 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSession } from "@/lib/session";
+import { getAdminVerification } from "@/lib/admin-session";
 
 export async function DELETE(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const origin = request.headers.get("origin");
+  if (origin && origin !== request.nextUrl.origin) {
+    return NextResponse.json({ error: "Invalid origin" }, { status: 403 });
+  }
+
   const session = await getSession();
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
+  const verified = await getAdminVerification();
+  if (!verified || verified.userId !== session.userId) {
+    return NextResponse.json({ error: "Admin re-authentication required" }, { status: 403 });
+  }
+
   const { prisma } = await import("@/lib/prisma");
-  const currentUser = await prisma.user.findUnique({ where: { id: session.userId } });
+  const currentUser = await prisma.user.findFirst({
+    where: { id: session.userId, deletedAt: null },
+  });
   if (!currentUser?.isAdmin) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
   const { id } = await params;

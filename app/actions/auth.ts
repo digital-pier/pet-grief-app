@@ -7,6 +7,7 @@ import { redirect } from "next/navigation";
 import { usersDb } from "@/lib/db";
 import { sendAdminRegistrationNotification, sendEmailVerificationEmail } from "@/lib/email";
 import { createSession, deleteSession } from "@/lib/session";
+import { deleteAdminVerification } from "@/lib/admin-session";
 import { rateLimit } from "@/lib/rate-limit";
 
 export type AuthFormState =
@@ -23,9 +24,18 @@ export type AuthFormState =
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const ALLOWED_TIERS = new Set(["free", "companion", "support_plus"]);
+const MAX_NAME_LENGTH = 60;
+const MAX_PASSWORD_LENGTH = 72;
+
+function sanitizeName(raw: string): string {
+  return raw.replace(/[\r\n\t\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim();
+}
 
 function validatePassword(password: string): string | null {
   if (password.length < 8) return "Password must be at least 8 characters.";
+  if (password.length > MAX_PASSWORD_LENGTH) {
+    return `Password must be ${MAX_PASSWORD_LENGTH} characters or fewer.`;
+  }
   if (!/[A-Z]/.test(password)) return "Password must contain at least one uppercase letter.";
   if (!/[0-9]/.test(password)) return "Password must contain at least one number.";
   return null;
@@ -33,7 +43,12 @@ function validatePassword(password: string): string | null {
 
 async function getClientIp(): Promise<string> {
   const hdrs = await headers();
-  return hdrs.get("x-forwarded-for")?.split(",")[0].trim() ?? "unknown";
+  return (
+    hdrs.get("x-vercel-forwarded-for")?.split(",")[0].trim() ??
+    hdrs.get("x-real-ip")?.trim() ??
+    hdrs.get("x-forwarded-for")?.split(",")[0].trim() ??
+    "unknown"
+  );
 }
 
 export async function signup(state: AuthFormState, formData: FormData): Promise<AuthFormState> {
@@ -42,7 +57,7 @@ export async function signup(state: AuthFormState, formData: FormData): Promise<
     return { message: "Too many registration attempts. Please try again later." };
   }
 
-  const name = (formData.get("name") as string | null)?.trim() ?? "";
+  const name = sanitizeName((formData.get("name") as string | null) ?? "");
   const email = (formData.get("email") as string | null)?.trim().toLowerCase() ?? "";
   const password = (formData.get("password") as string | null) ?? "";
   const acknowledgement = formData.get("acknowledgement");
@@ -51,7 +66,13 @@ export async function signup(state: AuthFormState, formData: FormData): Promise<
 
   const errors: NonNullable<AuthFormState>["errors"] = {};
 
-  if (name.length < 2) errors.name = ["Name must be at least 2 characters."];
+  if (name.length < 2) {
+    errors.name = ["Name must be at least 2 characters."];
+  } else if (name.length > MAX_NAME_LENGTH) {
+    errors.name = [`Name must be ${MAX_NAME_LENGTH} characters or fewer.`];
+  } else if (/[<>]/.test(name)) {
+    errors.name = ["Name cannot contain < or > characters."];
+  }
   if (!EMAIL_RE.test(email)) errors.email = ["Please enter a valid email address."];
 
   const passwordError = validatePassword(password);
@@ -132,5 +153,6 @@ export async function login(state: AuthFormState, formData: FormData): Promise<A
 
 export async function logout(): Promise<void> {
   await deleteSession();
+  await deleteAdminVerification();
   redirect("/login");
 }

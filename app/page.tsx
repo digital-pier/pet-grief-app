@@ -11,8 +11,11 @@ export default async function Home() {
   const { prisma } = await import("@/lib/prisma");
   const { conversationsDb } = await import("@/lib/db");
 
-  const user = await prisma.user.findUnique({ where: { id: session.userId } });
+  const user = await prisma.user.findFirst({
+    where: { id: session.userId, deletedAt: null },
+  });
   if (!user) redirect("/api/logout");
+  if (!user.emailVerified) redirect("/auth/verify-pending");
 
   const history = await conversationsDb.getMessages(session.userId);
 

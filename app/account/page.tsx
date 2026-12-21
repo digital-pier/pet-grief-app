@@ -14,8 +14,11 @@ export default async function Account({
 
   const { prisma } = await import("@/lib/prisma");
 
-  const user = await prisma.user.findUnique({ where: { id: session.userId } });
-  if (!user) redirect("/login");
+  const user = await prisma.user.findFirst({
+    where: { id: session.userId, deletedAt: null },
+  });
+  if (!user) redirect("/api/logout");
+  if (!user.emailVerified) redirect("/auth/verify-pending");
 
   const { checkout } = await searchParams;
 

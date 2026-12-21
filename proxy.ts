@@ -9,7 +9,9 @@ const openRoutes = ["/", "/terms", "/privacy", "/pricing"];
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
-  const isPublic = publicRoutes.some((r) => pathname.startsWith(r));
+  const isPublic = publicRoutes.some(
+    (r) => pathname === r || pathname.startsWith(`${r}/`)
+  );
   const isOpen = openRoutes.includes(pathname);
 
   const sessionCookie = request.cookies.get("session")?.value;

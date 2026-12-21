@@ -1,0 +1,10 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "schedules": {
+    "reset-monthly-chats": {
+      "schedule": "0 0 1 * *",
+      "path": "/api/cron/reset-monthly-chats",
+      "requestMethod": "GET"
+    }
+  }
+}

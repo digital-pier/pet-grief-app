@@ -63,9 +63,9 @@ export const usersDb = {
   },
 
   // Re-register a previously soft-deleted account: reuse the existing row
-  // (satisfies the unique-email constraint) and reset it to a fresh state.
-  // The user's Conversation is intentionally left intact so they resume
-  // where they left off.
+  // (satisfies the unique-email constraint), reset it to a fresh non-admin
+  // state, and purge any prior private conversation so previous grief history
+  // cannot be exposed to a future registrant.
   async revive(
     userId: number,
     name: string,
@@ -73,35 +73,39 @@ export const usersDb = {
     selectedTier: string = "free",
   ): Promise<User> {
     const { prisma } = await import("./prisma");
-    const row = await prisma.user.update({
-      where: { id: userId },
-      data: {
-        name,
-        passwordHash,
-        selectedTier,
-        deletedAt: null,
-        createdAt: new Date(),
-        emailVerified: null,
-        emailVerificationToken: null,
-        emailVerificationExpiry: null,
-        passwordResetToken: null,
-        passwordResetExpiry: null,
-        failedLoginAttempts: 0,
-        lockedUntil: null,
-        monthlyChatsUsed: 0,
-        monthlyChatsResetAt: null,
-        subscriptionStatus: "free",
-        planTier: "free",
-        currentPeriodStart: null,
-        currentPeriodEnd: null,
-        cancelAtPeriodEnd: false,
-        stripeCustomerId: null,
-        crisisSignal: false,
-        crisisSignalAt: null,
-        crisisSignalExcerpt: null,
-        crisisSignalKeyword: null,
-      },
-    });
+    const [, row] = await prisma.$transaction([
+      prisma.conversation.deleteMany({ where: { userId } }),
+      prisma.user.update({
+        where: { id: userId },
+        data: {
+          name,
+          passwordHash,
+          selectedTier,
+          isAdmin: false,
+          deletedAt: null,
+          createdAt: new Date(),
+          emailVerified: null,
+          emailVerificationToken: null,
+          emailVerificationExpiry: null,
+          passwordResetToken: null,
+          passwordResetExpiry: null,
+          failedLoginAttempts: 0,
+          lockedUntil: null,
+          monthlyChatsUsed: 0,
+          monthlyChatsResetAt: null,
+          subscriptionStatus: "free",
+          planTier: "free",
+          currentPeriodStart: null,
+          currentPeriodEnd: null,
+          cancelAtPeriodEnd: false,
+          stripeCustomerId: null,
+          crisisSignal: false,
+          crisisSignalAt: null,
+          crisisSignalExcerpt: null,
+          crisisSignalKeyword: null,
+        },
+      }),
+    ]);
     return toUser(row);
   },
 
@@ -121,7 +125,7 @@ export const usersDb = {
 
   async findByResetToken(token: string): Promise<User | undefined> {
     const { prisma } = await import("./prisma");
-    const row = await prisma.user.findUnique({ where: { passwordResetToken: token } });
+    const row = await prisma.user.findFirst({ where: { passwordResetToken: token, deletedAt: null } });
     return row ? toUser(row) : undefined;
   },
 
@@ -129,7 +133,13 @@ export const usersDb = {
     const { prisma } = await import("./prisma");
     await prisma.user.update({
       where: { email },
-      data: { passwordHash, passwordResetToken: null, passwordResetExpiry: null },
+      data: {
+        passwordHash,
+        passwordResetToken: null,
+        passwordResetExpiry: null,
+        failedLoginAttempts: 0,
+        lockedUntil: null,
+      },
     });
   },
 
@@ -143,7 +153,7 @@ export const usersDb = {
 
   async findByEmailVerificationToken(token: string): Promise<User | undefined> {
     const { prisma } = await import("./prisma");
-    const row = await prisma.user.findUnique({ where: { emailVerificationToken: token } });
+    const row = await prisma.user.findFirst({ where: { emailVerificationToken: token, deletedAt: null } });
     return row ? toUser(row) : undefined;
   },
 

@@ -2,20 +2,7 @@
 
 import { useState, useRef, useEffect } from "react";
 import { logout } from "@/app/actions/auth";
-
-const CRISIS_SIGNALS = [
-  "don't want to be here", "ending it", "end it all",
-  "hurt myself", "harm myself", "kill myself",
-  "no reason to go on", "better off without me",
-  "everyone would be better off", "can't go on",
-  "don't want to live", "want to die", "suicidal",
-  "self harm", "self-harm",
-];
-
-function containsCrisisSignal(text: string): boolean {
-  const lower = text.toLowerCase().replace(/[\u2018\u2019]/g, "'");
-  return CRISIS_SIGNALS.some((signal) => lower.includes(signal));
-}
+import { containsCrisisSignal } from "@/lib/crisis";
 
 interface Message {
   role: "user" | "assistant";
@@ -100,6 +87,7 @@ export default function ChatInterface({ initialMessages, userName, userCrisisSig
       if (!reader) throw new Error("No response body");
 
       const decoder = new TextDecoder();
+      let buffer = "";
       let fullText = "";
       let streamError: string | null = null;
 
@@ -107,8 +95,9 @@ export default function ChatInterface({ initialMessages, userName, userCrisisSig
         const { done, value } = await reader.read();
         if (done) break;
 
-        const chunk = decoder.decode(value);
-        const lines = chunk.split("\n");
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
 
         for (const line of lines) {
           if (line.startsWith("data: ")) {

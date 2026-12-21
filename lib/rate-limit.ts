@@ -2,6 +2,13 @@
 // For multi-instance / serverless, replace with an Upstash Redis-backed limiter.
 type Entry = { count: number; resetAt: number };
 const store = new Map<string, Entry>();
+const MAX_STORE_SIZE = 10_000;
+
+function pruneExpired(now: number): void {
+  for (const [k, v] of store) {
+    if (now > v.resetAt) store.delete(k);
+  }
+}
 
 /**
  * Returns true if the request is allowed, false if rate-limited.
@@ -11,6 +18,15 @@ const store = new Map<string, Entry>();
  */
 export function rateLimit(key: string, limit: number, windowMs: number): boolean {
   const now = Date.now();
+  if (store.size >= MAX_STORE_SIZE) {
+    pruneExpired(now);
+    // If still at capacity after pruning expired entries, evict oldest entries.
+    if (store.size >= MAX_STORE_SIZE) {
+      const oldestKey = store.keys().next().value;
+      if (oldestKey !== undefined) store.delete(oldestKey);
+    }
+  }
+
   const entry = store.get(key);
 
   if (!entry || now > entry.resetAt) {

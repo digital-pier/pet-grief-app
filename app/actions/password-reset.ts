@@ -13,9 +13,13 @@ export type PasswordResetFormState =
 
 const GENERIC_SUCCESS = "If an account with that email exists, we've sent a reset link.";
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const MAX_PASSWORD_LENGTH = 72;
 
 function validatePassword(password: string): string | null {
   if (password.length < 8) return "Password must be at least 8 characters.";
+  if (password.length > MAX_PASSWORD_LENGTH) {
+    return `Password must be ${MAX_PASSWORD_LENGTH} characters or fewer.`;
+  }
   if (!/[A-Z]/.test(password)) return "Password must contain at least one uppercase letter.";
   if (!/[0-9]/.test(password)) return "Password must contain at least one number.";
   return null;
@@ -23,7 +27,12 @@ function validatePassword(password: string): string | null {
 
 async function getClientIp(): Promise<string> {
   const hdrs = await headers();
-  return hdrs.get("x-forwarded-for")?.split(",")[0].trim() ?? "unknown";
+  return (
+    hdrs.get("x-vercel-forwarded-for")?.split(",")[0].trim() ??
+    hdrs.get("x-real-ip")?.trim() ??
+    hdrs.get("x-forwarded-for")?.split(",")[0].trim() ??
+    "unknown"
+  );
 }
 
 export async function requestPasswordReset(
@@ -64,6 +73,11 @@ export async function resetPassword(
   state: PasswordResetFormState,
   formData: FormData,
 ): Promise<PasswordResetFormState> {
+  const ip = await getClientIp();
+  if (!rateLimit(`pwd-reset-submit:${ip}`, 10, 15 * 60 * 1000)) {
+    return { message: "Too many attempts. Please try again in 15 minutes." };
+  }
+
   const token = (formData.get("token") as string | null) ?? "";
   const password = (formData.get("password") as string | null) ?? "";
 
@@ -76,23 +90,41 @@ export async function resetPassword(
     return { errors: { password: [passwordError] } };
   }
 
-  const user = await usersDb.findByResetToken(token);
-  if (!user) {
+  const { prisma } = await import("@/lib/prisma");
+  const row = await prisma.user.findFirst({
+    where: { passwordResetToken: token, deletedAt: null },
+    select: { id: true, passwordResetExpiry: true },
+  });
+
+  if (!row) {
     return { message: "This reset link is invalid or has already been used." };
   }
 
-  const { prisma } = await import("@/lib/prisma");
-  const row = await prisma.user.findUnique({
-    where: { passwordResetToken: token },
-    select: { passwordResetExpiry: true },
-  });
-
-  if (!row?.passwordResetExpiry || row.passwordResetExpiry < new Date()) {
+  if (!row.passwordResetExpiry || row.passwordResetExpiry < new Date()) {
     return { message: "This reset link has expired. Please request a new one." };
   }
 
   const passwordHash = await bcrypt.hash(password, 10);
-  await usersDb.updatePassword(user.email, passwordHash);
+  // Consume the token atomically so parallel requests cannot reuse it.
+  const { count } = await prisma.user.updateMany({
+    where: {
+      id: row.id,
+      passwordResetToken: token,
+      passwordResetExpiry: { gt: new Date() },
+      deletedAt: null,
+    },
+    data: {
+      passwordHash,
+      passwordResetToken: null,
+      passwordResetExpiry: null,
+      failedLoginAttempts: 0,
+      lockedUntil: null,
+    },
+  });
+
+  if (count === 0) {
+    return { message: "This reset link is invalid or has already been used." };
+  }
 
   return { success: true, message: "Password updated! You can now sign in with your new password." };
 }
