@@ -3,6 +3,14 @@ export const dynamic = "force-dynamic";
 import type Stripe from "stripe";
 import { prisma } from "@/lib/prisma";
 import { getStripe, tierForPriceId } from "@/lib/stripe";
+import {
+  createPrismaGiftFulfillmentStore,
+  fulfillIndividualGiftCheckout,
+} from "@/lib/gifts";
+import {
+  sendGiftBuyerConfirmationEmail,
+  sendGiftRecipientEmail,
+} from "@/lib/email";
 
 function unixToDate(value: number | null | undefined): Date | null {
   return typeof value === "number" ? new Date(value * 1000) : null;
@@ -119,7 +127,21 @@ export async function POST(request: Request) {
     switch (event.type) {
       case "checkout.session.completed": {
         const checkout = event.data.object as Stripe.Checkout.Session;
-        if (checkout.mode === "subscription" && checkout.subscription) {
+        if (checkout.mode === "payment" && checkout.metadata?.kind === "individual_gift") {
+          const store = await createPrismaGiftFulfillmentStore();
+          const appUrl = process.env.APP_URL || "http://localhost:3000";
+          await fulfillIndividualGiftCheckout(
+            {
+              id: checkout.id,
+              mode: checkout.mode,
+              payment_status: checkout.payment_status,
+              metadata: checkout.metadata,
+            },
+            store,
+            { sendGiftRecipientEmail, sendGiftBuyerConfirmationEmail },
+            appUrl,
+          );
+        } else if (checkout.mode === "subscription" && checkout.subscription) {
           const subId =
             typeof checkout.subscription === "string"
               ? checkout.subscription

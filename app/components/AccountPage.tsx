@@ -7,16 +7,21 @@ interface Props {
   userName: string;
   email: string;
   initialPlanTier: string;
+  isGifted?: boolean;
+  giverDisplayName?: string | null;
   checkoutStatus: "success" | null;
+  creditPacksEnabled?: boolean;
 }
 
 const TIER_LABEL: Record<string, string> = {
-  free: "Essential Access",
+  free: "Free access",
   companion: "Companion",
   support_plus: "SupportPlus",
 };
 
-function tierLabel(tier: string): string {
+function tierLabel(tier: string, isGifted?: boolean): string {
+  if (tier !== "free") return TIER_LABEL[tier] ?? tier;
+  if (isGifted) return "Gifted access";
   return TIER_LABEL[tier] ?? tier;
 }
 
@@ -24,7 +29,10 @@ export default function AccountPage({
   userName,
   email,
   initialPlanTier,
+  isGifted = false,
+  giverDisplayName = null,
   checkoutStatus,
+  creditPacksEnabled = false,
 }: Props) {
   const [planTier, setPlanTier] = useState(initialPlanTier);
   const [pollState, setPollState] = useState<"idle" | "polling" | "timeout">(
@@ -67,9 +75,10 @@ export default function AccountPage({
     };
   }, [pollState]);
 
-  const showSuccessCard = checkoutStatus === "success" && planTier !== "free";
-  const showFinalizingCard = checkoutStatus === "success" && pollState === "polling";
-  const showTimeoutCard = checkoutStatus === "success" && pollState === "timeout" && planTier === "free";
+  const showSuccessCard = creditPacksEnabled && checkoutStatus === "success" && planTier !== "free";
+  const showFinalizingCard = creditPacksEnabled && checkoutStatus === "success" && pollState === "polling";
+  const showTimeoutCard =
+    creditPacksEnabled && checkoutStatus === "success" && pollState === "timeout" && planTier === "free";
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-[#fdf6ee] to-[#fce8d5]">
@@ -159,10 +168,24 @@ export default function AccountPage({
               <span className="text-amber-900 font-medium">{email}</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-amber-700">Plan</span>
-              <span className="text-amber-900 font-medium">{tierLabel(planTier)}</span>
+              <span className="text-amber-700">Access</span>
+              <span className="text-amber-900 font-medium">{tierLabel(planTier, isGifted)}</span>
             </div>
+            {isGifted && giverDisplayName && (
+              <div className="flex justify-between">
+                <span className="text-amber-700">Gift from</span>
+                <span className="text-amber-900 font-medium">{giverDisplayName}</span>
+              </div>
+            )}
           </div>
+          {!isGifted && planTier === "free" && (
+            <div className="mt-5 pt-4 border-t border-amber-100 text-xs text-amber-700 flex items-center justify-between">
+              <span>Have a gift code from a friend or clinic?</span>
+              <Link href="/gift" className="font-medium text-amber-900 underline">
+                Redeem a gift
+              </Link>
+            </div>
+          )}
         </div>
       </main>
     </div>

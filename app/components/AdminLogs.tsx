@@ -63,6 +63,9 @@ export default function AdminLogs({ logs }: Props) {
               <span className="font-semibold text-amber-900 border-b-2 border-amber-400 pb-0.5">
                 Logs
               </span>
+              <Link href="/admin/gifts" className="text-amber-600 hover:text-amber-900 transition-colors">
+                Gifts
+              </Link>
             </nav>
           </div>
           <Link

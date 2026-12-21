@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createSession, getSession } from "@/lib/session";
+import { isCreditPacksEnabled } from "@/lib/feature-flags";
 
 export async function GET(request: NextRequest) {
   const token = request.nextUrl.searchParams.get("token");
@@ -57,7 +58,7 @@ export async function GET(request: NextRequest) {
   await createSession(user.id, user.email, now);
 
   const paidTiers = new Set(["companion", "support_plus"]);
-  if (paidTiers.has(user.selectedTier) && user.planTier === "free") {
+  if (isCreditPacksEnabled() && paidTiers.has(user.selectedTier) && user.planTier === "free") {
     return NextResponse.redirect(
       new URL(`/checkout/start?tier=${user.selectedTier}`, request.url),
     );

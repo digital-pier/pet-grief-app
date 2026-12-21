@@ -14,6 +14,7 @@ interface Props {
   userName: string;
   userCrisisSignal: boolean;
   isAdmin: boolean;
+  giverDisplayName?: string | null;
 }
 
 class ChatRequestError extends Error {
@@ -22,10 +23,12 @@ class ChatRequestError extends Error {
   }
 }
 
-function chatErrorMessage(code: string): string {
+export function chatErrorMessage(code: string): string {
   switch (code) {
     case "chat_limit_reached":
-      return "You've used all of your free messages for this month. Your allowance resets at the start of next month — or you can add more time from the pricing page whenever you're ready.";
+      return "You've reached this month's free message allowance. It refreshes gently at the start of next month — and crisis support is always here if you need it.";
+    case "fair_use_pause":
+      return "We've spent a lot of quiet time together this month. Take a gentle breather — I'll be right here when you're ready to pick back up.";
     case "rate_limited":
       return "Let's slow down for just a moment — please wait a minute before sending your next message. I'm still here.";
     case "message_too_long":
@@ -35,7 +38,13 @@ function chatErrorMessage(code: string): string {
   }
 }
 
-export default function ChatInterface({ initialMessages, userName, userCrisisSignal, isAdmin }: Props) {
+export default function ChatInterface({
+  initialMessages,
+  userName,
+  userCrisisSignal,
+  isAdmin,
+  giverDisplayName,
+}: Props) {
   const [messages, setMessages] = useState<Message[]>(initialMessages);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
@@ -231,6 +240,11 @@ export default function ChatInterface({ initialMessages, userName, userCrisisSig
               <p className="text-amber-600 text-sm italic">
                 Take your time. I&apos;m here to listen.
               </p>
+              {giverDisplayName && (
+                <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-full inline-block px-4 py-1.5">
+                  Shared with you as a gift from {giverDisplayName}
+                </p>
+              )}
             </div>
             <div className="flex flex-wrap gap-2 justify-center mt-2">
               {[

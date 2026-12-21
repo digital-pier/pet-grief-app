@@ -5,12 +5,17 @@ import { decrypt } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { rateLimit } from "@/lib/rate-limit";
 import { getStripe, isPaidTier, priceIdForTier } from "@/lib/stripe";
+import { isCreditPacksEnabled } from "@/lib/feature-flags";
 
 function appUrl(): string {
   return process.env.APP_URL || "http://localhost:3000";
 }
 
 export async function POST(request: Request) {
+  if (!isCreditPacksEnabled()) {
+    return Response.json({ error: "Not available" }, { status: 404 });
+  }
+
   const cookieStore = await cookies();
   const session = await decrypt(cookieStore.get("session")?.value);
   if (!session) {

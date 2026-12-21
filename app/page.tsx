@@ -25,6 +25,7 @@ export default async function Home() {
       userName={user.name}
       userCrisisSignal={user.crisisSignal}
       isAdmin={user.isAdmin}
+      giverDisplayName={user.giverDisplayName}
     />
   );
 }

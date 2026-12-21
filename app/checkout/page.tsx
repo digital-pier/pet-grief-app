@@ -5,6 +5,10 @@
 
 import type { Metadata } from "next";
 import Link from "next/link";
+import { redirect } from "next/navigation";
+import { isCreditPacksEnabled } from "@/lib/feature-flags";
+
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "Checkout — Shared Leash",
@@ -28,6 +32,9 @@ export default async function CheckoutStubPage({
 }: {
   searchParams: Promise<{ pack?: string; gift?: string }>;
 }) {
+  if (!isCreditPacksEnabled()) {
+    redirect("/pricing");
+  }
   const { pack, gift } = await searchParams;
   const isGift = gift === "1";
   const validPack = isPackKey(pack) ? PACKS[pack] : null;

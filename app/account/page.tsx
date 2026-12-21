@@ -2,6 +2,7 @@ export const dynamic = "force-dynamic";
 
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/session";
+import { isCreditPacksEnabled } from "@/lib/feature-flags";
 import AccountPage from "@/app/components/AccountPage";
 
 export default async function Account({
@@ -22,12 +23,17 @@ export default async function Account({
 
   const { checkout } = await searchParams;
 
+  const creditPacksEnabled = isCreditPacksEnabled();
+
   return (
     <AccountPage
       userName={user.name}
       email={user.email}
       initialPlanTier={user.planTier}
-      checkoutStatus={checkout === "success" ? ("success" as const) : null}
+      isGifted={user.isGifted}
+      giverDisplayName={user.giverDisplayName}
+      checkoutStatus={creditPacksEnabled && checkout === "success" ? ("success" as const) : null}
+      creditPacksEnabled={creditPacksEnabled}
     />
   );
 }

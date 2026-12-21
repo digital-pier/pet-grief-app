@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import Link from "next/link";
 import { getSession } from "@/lib/session";
 import { isPaidTier } from "@/lib/stripe";
+import { isCreditPacksEnabled } from "@/lib/feature-flags";
 import AutoCheckout from "./AutoCheckout";
 
 export default async function CheckoutStartPage({
@@ -11,6 +12,8 @@ export default async function CheckoutStartPage({
 }: {
   searchParams: Promise<{ tier?: string }>;
 }) {
+  if (!isCreditPacksEnabled()) redirect("/pricing");
+
   const session = await getSession();
   if (!session) redirect("/login");
 

@@ -22,6 +22,7 @@ import path from "node:path";
 import { decrypt } from "@/lib/session";
 import { conversationsDb, type Message } from "@/lib/db";
 import { findCrisisSignal } from "@/lib/crisis";
+import { resolveChatAccessPolicy } from "@/lib/fair-use";
 import { getRelevantChunks } from "@/lib/rag";
 import { rateLimit } from "@/lib/rate-limit";
 import type { MessageParam } from "@anthropic-ai/sdk/resources/messages/messages";
@@ -157,14 +158,9 @@ const MAX_MESSAGE_CHARS = 4000;
 // Only the most recent turns are sent to the model; the full history is still
 // stored. Keeps per-request cost bounded as a conversation grows.
 const MAX_CONTEXT_MESSAGES = 40;
-// Burst protection per user, independent of the monthly cap.
+// Burst protection per user, independent of monthly allowances.
 const RATE_LIMIT_COUNT = 10;
 const RATE_LIMIT_WINDOW_MS = 60 * 1000;
-
-function freeMonthlyMessageLimit(): number {
-  const raw = parseInt(process.env.FREE_MONTHLY_MESSAGE_LIMIT ?? "", 10);
-  return Number.isFinite(raw) && raw >= 0 ? raw : 60;
-}
 
 function jsonError(error: string, status: number): Response {
   return new Response(JSON.stringify({ error }), {
@@ -205,7 +201,14 @@ export async function POST(request: Request) {
 
   const user = await prisma.user.findFirst({
     where: { id: session.userId, deletedAt: null },
-    select: { id: true, name: true, emailVerified: true, planTier: true, isAdmin: true },
+    select: {
+      id: true,
+      name: true,
+      emailVerified: true,
+      planTier: true,
+      isAdmin: true,
+      isGifted: true,
+    },
   });
   if (!user) return jsonError("User not found", 401);
   if (!user.emailVerified) return jsonError("Email not verified", 403);
@@ -257,19 +260,19 @@ export async function POST(request: Request) {
     }
   }
 
-  // Free-tier monthly cap. The conditional increment is atomic, so parallel
-  // requests can't slip past the limit. Crisis turns, admins, and paid tiers
-  // are exempt. Counter is reset by the monthly schedule.
-  const metered = user.planTier === "free" && !user.isAdmin && !matchedSignal;
-  if (metered) {
+  // Monthly allowance / quiet fair-use cap. The conditional increment is atomic,
+  // so parallel requests can't slip past the limit. Crisis turns, admins, and
+  // existing paid users are always unmetered.
+  const accessPolicy = resolveChatAccessPolicy(user, Boolean(matchedSignal));
+  if (accessPolicy.metered) {
     const { count } = await prisma.user.updateMany({
-      where: { id: user.id, monthlyChatsUsed: { lt: freeMonthlyMessageLimit() } },
+      where: { id: user.id, monthlyChatsUsed: { lt: accessPolicy.limit } },
       data: { monthlyChatsUsed: { increment: 1 } },
     });
-    if (count === 0) return jsonError("chat_limit_reached", 403);
+    if (count === 0) return jsonError(accessPolicy.errorCode, accessPolicy.status);
   }
   const refundUsage = async () => {
-    if (!metered) return;
+    if (!accessPolicy.metered) return;
     try {
       await prisma.user.updateMany({
         where: { id: user.id, monthlyChatsUsed: { gt: 0 } },

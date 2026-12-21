@@ -96,7 +96,13 @@ function Nav() {
             href="/pricing"
             className="text-base font-medium text-amber-900 hover:text-amber-950 transition-colors"
           >
-            Pricing
+            Gifting
+          </Link>
+          <Link
+            href="/gift"
+            className="hidden sm:block text-base font-medium text-amber-900 hover:text-amber-950 transition-colors"
+          >
+            Redeem a gift
           </Link>
           <Link
             href="/login"
@@ -446,9 +452,15 @@ function CTASection() {
 function Footer() {
   return (
     <footer className="bg-[#fdf6ee] border-t border-amber-100 px-6 py-8 text-center text-xs text-amber-700/70">
-      <div className="flex justify-center gap-6 mb-2">
+      <div className="flex flex-wrap justify-center gap-6 mb-2">
         <Link href="/pricing" className="hover:text-amber-900 transition-colors">
-          Pricing
+          Gifting
+        </Link>
+        <Link href="/give" className="hover:text-amber-900 transition-colors">
+          Give as a gift
+        </Link>
+        <Link href="/gift" className="hover:text-amber-900 transition-colors">
+          Redeem a gift
         </Link>
         <Link href="/terms" className="hover:text-amber-900 transition-colors">
           Terms of Service

@@ -30,6 +30,10 @@ const nextConfig: NextConfig = {
         source: "/auth/verify",
         headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
       },
+      {
+        source: "/auth/magic-link",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
     ];
   },
 };
