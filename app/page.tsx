@@ -11,12 +11,17 @@ export default async function Home() {
   const { prisma } = await import("@/lib/prisma");
   const { conversationsDb } = await import("@/lib/db");
   const { touchUserActivity } = await import("@/lib/activity");
+  const { isAdminApprovalRequired } = await import("@/lib/feature-flags");
+  const { isUserApprovedForChat } = await import("@/lib/fair-use");
 
   const user = await prisma.user.findFirst({
     where: { id: session.userId, deletedAt: null },
   });
   if (!user) redirect("/api/logout");
   if (!user.emailVerified) redirect("/auth/verify-pending");
+  if (!isUserApprovedForChat(user, isAdminApprovalRequired())) {
+    redirect("/pending-approval");
+  }
 
   void touchUserActivity(user.id, user.lastActiveAt);
 

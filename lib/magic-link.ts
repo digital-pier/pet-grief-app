@@ -3,6 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { usersDb } from "@/lib/db";
+import { sendAdminRegistrationNotification } from "@/lib/email";
 import {
   createPrismaGiftRedemptionStore,
   isValidGiftCodeFormat,
@@ -165,6 +166,10 @@ export async function consumeMagicLinkToken(rawToken: string): Promise<ConsumeMa
     });
 
     userRow = { id: createdOrRevived.id, email: createdOrRevived.email, emailVerified: now };
+
+    if (!existing.giftCode) {
+      sendAdminRegistrationNotification(createdOrRevived.email, defaultName).catch(() => {});
+    }
   } else {
     const verifiedAt = userRow.emailVerified ?? now;
     await prisma.user.update({

@@ -82,6 +82,7 @@ export const usersDb = {
           passwordHash,
           selectedTier,
           isAdmin: false,
+          approvedAt: null,
           deletedAt: null,
           createdAt: new Date(),
           emailVerified: null,

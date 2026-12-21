@@ -11,6 +11,7 @@ export interface AdminUserRow {
   email: string;
   createdAt: string;
   emailVerified: string | null;
+  approvedAt: string | null;
   lastLoginAt: string | null;
   lastActiveAt: string | null;
   isActive24h: boolean;
@@ -28,6 +29,7 @@ export interface AdminUserRow {
 
 export interface AdminKpis {
   totalUsers: number;
+  pendingApproval: number;
   active24h: number;
   active7d: number;
   giftedUsers: number;
@@ -36,7 +38,7 @@ export interface AdminKpis {
   outputFlags30d: number;
 }
 
-type FilterKind = "all" | "active24h" | "gifted" | "unverified" | "locked" | "crisis";
+type FilterKind = "all" | "pending" | "active24h" | "gifted" | "unverified" | "locked" | "crisis";
 type SortKind = "lastActive" | "lastLogin" | "joined" | "chats" | "crisis";
 
 function formatDateTime(iso: string | null): string {
@@ -67,6 +69,7 @@ export default function AdminPanel({
   const [sort, setSort] = useState<SortKind>("lastActive");
   const [deleting, setDeleting] = useState<number | null>(null);
   const [unlocking, setUnlocking] = useState<number | null>(null);
+  const [approving, setApproving] = useState<number | null>(null);
   const [crisisDetail, setCrisisDetail] = useState<AdminUserRow | null>(null);
 
   const filteredUsers = useMemo(() => {
@@ -76,6 +79,7 @@ export default function AdminPanel({
       if (q && !u.name.toLowerCase().includes(q) && !u.email.toLowerCase().includes(q)) {
         return false;
       }
+      if (filter === "pending") return !u.isAdmin && !u.approvedAt;
       if (filter === "active24h") return u.isActive24h;
       if (filter === "gifted") return u.isGifted;
       if (filter === "unverified") return !u.emailVerified;
@@ -131,6 +135,21 @@ export default function AdminPanel({
     }
   }
 
+  async function handleApprove(user: AdminUserRow) {
+    setApproving(user.id);
+    try {
+      const res = await fetch(`/api/admin/users/${user.id}/approve`, { method: "POST" });
+      if (!res.ok) {
+        const { error } = (await res.json().catch(() => ({}))) as { error?: string };
+        alert(error ?? "Failed to approve user");
+      } else {
+        router.refresh();
+      }
+    } finally {
+      setApproving(null);
+    }
+  }
+
   function accessBadge(user: AdminUserRow) {
     if (user.planTier !== "free") {
       return (
@@ -162,11 +181,25 @@ export default function AdminPanel({
 
       <main className="max-w-6xl mx-auto px-4 py-6 space-y-6">
         {/* KPI Strip */}
-        <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+        <section className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
           <div className="bg-white rounded-2xl border border-amber-100 shadow-sm p-4">
             <div className="text-xs text-amber-700">Total Users</div>
             <div className="text-2xl font-bold text-amber-950 mt-1">{kpis.totalUsers}</div>
           </div>
+          <button
+            type="button"
+            onClick={() => setFilter("pending")}
+            className="text-left bg-white rounded-2xl border border-amber-100 hover:border-amber-300 shadow-sm p-4 transition-colors cursor-pointer"
+          >
+            <div className="text-xs text-amber-700">Pending Approval</div>
+            <div
+              className={`text-2xl font-bold mt-1 ${
+                kpis.pendingApproval > 0 ? "text-amber-700" : "text-amber-400"
+              }`}
+            >
+              {kpis.pendingApproval}
+            </div>
+          </button>
           <div className="bg-white rounded-2xl border border-amber-100 shadow-sm p-4">
             <div className="text-xs text-amber-700">Active (24h)</div>
             <div className="text-2xl font-bold text-green-700 mt-1">{kpis.active24h}</div>
@@ -229,6 +262,7 @@ export default function AdminPanel({
             {(
               [
                 ["all", "All"],
+                ["pending", `Pending (${kpis.pendingApproval})`],
                 ["active24h", "Active 24h"],
                 ["gifted", "Gifted"],
                 ["unverified", "Unverified"],
@@ -310,6 +344,11 @@ export default function AdminPanel({
                     <td className="px-4 py-3 text-right text-amber-800">{user.monthlyChatsUsed}</td>
                     <td className="px-4 py-3">
                       <div className="flex flex-wrap gap-1.5">
+                        {!user.isAdmin && !user.approvedAt && (
+                          <span className="text-xs bg-amber-100 text-amber-900 px-2 py-0.5 rounded-full font-medium">
+                            pending approval
+                          </span>
+                        )}
                         {!user.emailVerified && (
                           <span className="text-xs bg-yellow-100 text-yellow-800 px-2 py-0.5 rounded-full font-medium">
                             unverified
@@ -339,6 +378,16 @@ export default function AdminPanel({
                     </td>
                     <td className="px-4 py-3 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-1.5">
+                        {!user.isAdmin && !user.approvedAt && (
+                          <button
+                            type="button"
+                            onClick={() => handleApprove(user)}
+                            disabled={approving === user.id}
+                            className="text-xs text-white bg-green-700 hover:bg-green-800 rounded-lg px-2.5 py-1 font-medium transition-colors disabled:opacity-50 cursor-pointer"
+                          >
+                            {approving === user.id ? "Approving…" : "Approve"}
+                          </button>
+                        )}
                         {user.isLocked && (
                           <button
                             type="button"

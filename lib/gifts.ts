@@ -224,6 +224,7 @@ export async function createPrismaGiftRedemptionStore(): Promise<GiftRedemptionS
           data: {
             isGifted: true,
             giverDisplayName,
+            approvedAt: now,
           },
         });
         return true;

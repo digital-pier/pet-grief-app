@@ -55,6 +55,7 @@ model User {
 
   // Admin
   isAdmin            Boolean        @default(false) @map("is_admin")
+  approvedAt         DateTime?      @map("approved_at")
 
   // Soft delete
   deletedAt          DateTime?      @map("deleted_at")
@@ -187,6 +188,7 @@ model ChatLog {
 
   user User @relation(fields: [userId], references: [id])
 
+  @@index([userId, createdAt])
   @@map("chat_logs")
 }
 

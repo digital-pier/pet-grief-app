@@ -1,6 +1,7 @@
 import "server-only";
 
 export type AdminAuditAction =
+  | "APPROVE_USER"
   | "DELETE_USER"
   | "UNLOCK_USER"
   | "CREATE_CLINIC_PACK"

@@ -270,3 +270,30 @@ export async function sendGiftBuyerConfirmationEmail(args: {
     `,
   });
 }
+
+export async function sendAccountApprovedEmail(email: string, name: string): Promise<void> {
+  const appUrl = (process.env.APP_URL || "http://localhost:3000").replace(/\/+$/, "");
+  const firstName = escapeHtml(name.split(" ")[0] || "friend");
+
+  await getResend().emails.send({
+    from: FROM_EMAIL,
+    to: email,
+    subject: "Your Shared Leash space is ready",
+    html: `
+      <div style="font-family: sans-serif; max-width: 480px; margin: 0 auto; padding: 24px;">
+        <h2 style="color: #78350f;">Welcome in, ${firstName}</h2>
+        <p style="color: #92400e; line-height: 1.6;">
+          Your early-access account for Shared Leash has been approved. Whenever you&apos;re ready,
+          your private AI companion space is here to listen.
+        </p>
+        <a href="${appUrl}/login"
+           style="display: inline-block; background: #d97706; color: white; padding: 12px 24px; border-radius: 12px; text-decoration: none; font-weight: 600; margin: 16px 0;">
+          Open Shared Leash
+        </a>
+        <p style="color: #a8a29e; font-size: 12px; line-height: 1.5; margin-top: 16px;">
+          Shared Leash is an AI-powered emotional support companion for pet loss grief, not a substitute for licensed therapy or emergency care.
+        </p>
+      </div>
+    `,
+  });
+}

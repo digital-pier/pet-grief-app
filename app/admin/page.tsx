@@ -22,6 +22,7 @@ export default async function Admin() {
         email: true,
         createdAt: true,
         emailVerified: true,
+        approvedAt: true,
         lastLoginAt: true,
         lastActiveAt: true,
         lockedUntil: true,
@@ -47,6 +48,7 @@ export default async function Admin() {
   let totalMonthlyMessages = 0;
   let crisisUsersCount = 0;
   let giftedUsersCount = 0;
+  let pendingApprovalCount = 0;
 
   for (const u of users) {
     const lastSeen = u.lastActiveAt ?? u.lastLoginAt;
@@ -55,6 +57,7 @@ export default async function Admin() {
     totalMonthlyMessages += u.monthlyChatsUsed;
     if (u.crisisSignal) crisisUsersCount++;
     if (u.isGifted) giftedUsersCount++;
+    if (!u.isAdmin && !u.approvedAt) pendingApprovalCount++;
   }
 
   const rows: AdminUserRow[] = users.map((u) => {
@@ -65,6 +68,7 @@ export default async function Admin() {
       email: u.email,
       createdAt: u.createdAt.toISOString(),
       emailVerified: u.emailVerified?.toISOString() ?? null,
+      approvedAt: u.approvedAt?.toISOString() ?? null,
       lastLoginAt: u.lastLoginAt?.toISOString() ?? null,
       lastActiveAt: u.lastActiveAt?.toISOString() ?? null,
       isActive24h: Boolean(lastSeen && lastSeen >= dayAgo),
@@ -83,6 +87,7 @@ export default async function Admin() {
 
   const kpis: AdminKpis = {
     totalUsers: users.length,
+    pendingApproval: pendingApprovalCount,
     active24h,
     active7d,
     giftedUsers: giftedUsersCount,

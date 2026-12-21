@@ -22,7 +22,14 @@ import path from "node:path";
 import { decrypt } from "@/lib/session";
 import { conversationsDb, type Message } from "@/lib/db";
 import { findCrisisSignal } from "@/lib/crisis";
-import { resolveChatAccessPolicy } from "@/lib/fair-use";
+import {
+  CHAT_BURST_WINDOW_MS,
+  CRISIS_SAFETY_WINDOW_MS,
+  checkCrossInstanceBurstCap,
+  isUserApprovedForChat,
+  resolveChatAccessPolicy,
+} from "@/lib/fair-use";
+import { isAdminApprovalRequired } from "@/lib/feature-flags";
 import { touchUserActivity } from "@/lib/activity";
 import { getRelevantChunks } from "@/lib/rag";
 import { rateLimit } from "@/lib/rate-limit";
@@ -208,12 +215,16 @@ export async function POST(request: Request) {
       emailVerified: true,
       planTier: true,
       isAdmin: true,
+      approvedAt: true,
       isGifted: true,
       lastActiveAt: true,
     },
   });
   if (!user) return jsonError("User not found", 401);
   if (!user.emailVerified) return jsonError("Email not verified", 403);
+  if (!isUserApprovedForChat(user, isAdminApprovalRequired())) {
+    return jsonError("pending_approval", 403);
+  }
 
   void touchUserActivity(user.id, user.lastActiveAt);
 
@@ -261,6 +272,37 @@ export async function POST(request: Request) {
     } catch (e) {
       // Don't block the chat response if logging fails
       console.error("[CRISIS LOG ERROR]", e);
+    }
+  }
+
+  // Cross-instance Postgres burst safeguard (defeats serverless cold-start
+  // rate-limit bypasses and scripted loops using crisis keywords).
+  if (!user.isAdmin) {
+    const nowMs = Date.now();
+    const [recent15mCount, recent24hCount] = await Promise.all([
+      prisma.chatLog.count({
+        where: {
+          userId: user.id,
+          createdAt: { gte: new Date(nowMs - CHAT_BURST_WINDOW_MS) },
+        },
+      }),
+      matchedSignal
+        ? prisma.chatLog.count({
+            where: {
+              userId: user.id,
+              createdAt: { gte: new Date(nowMs - CRISIS_SAFETY_WINDOW_MS) },
+            },
+          })
+        : Promise.resolve(0),
+    ]);
+    const burstDecision = checkCrossInstanceBurstCap({
+      recent15mCount,
+      recent24hCount,
+      isAdmin: user.isAdmin,
+      isCrisis: Boolean(matchedSignal),
+    });
+    if (!burstDecision.allowed) {
+      return jsonError(burstDecision.errorCode, burstDecision.status);
     }
   }
 
